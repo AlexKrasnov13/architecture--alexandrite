@@ -1,0 +1,44 @@
+@startuml C4_Caching
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title Архитектурная диаграмма — Кеширование в MES\nНовый компонент (Redis) выделен красным
+
+Person(operator, "Оператор MES", "Работает с дашбордом заказов")
+
+System_Boundary(cloud, "Yandex Cloud") {
+
+    System_Boundary(mes_boundary, "MES") {
+        Container(mes_fe, "React Frontend", "React", "Дашборд заказов\nс фильтрами и пагинацией")
+        Container(mes_be, "C# Backend", ".NET", "API MES\n+ Cache-Aside логика")
+    }
+
+    ContainerDb(redis, "Redis", "Redis", "Кеш списков заказов,\nсчётчиков по статусам,\nдеталей заказов\nTTL = 30s, allkeys-lru") #Red
+
+    ContainerDb(mes_db, "PostgreSQL", "Managed PostgreSQL", "БД MES\n(единственный инстанс)")
+
+    Container(rabbitmq, "RabbitMQ", "Message Broker", "Сообщения о смене\nстатусов от CRM")
+
+    System_Boundary(other, "Другие системы") {
+        Container(shop_be, "Онлайн-магазин", "Spring Boot", "Отправка заказов\nна расчёт")
+        Container(crm_be, "CRM", "Spring Boot", "Подтверждение\nи закрытие заказов")
+    }
+}
+
+Rel(operator, mes_fe, "Открывает дашборд")
+Rel(mes_fe, mes_be, "GET /api/orders?status=...&page=...")
+
+Rel(mes_be, redis, "1. GET ключ кеша")
+Rel_Back(redis, mes_be, "Cache HIT → данные")
+Rel(mes_be, mes_db, "2. Cache MISS → SQL-запрос")
+Rel_Back(mes_db, mes_be, "Результат запроса")
+Rel(mes_be, redis, "3. SET (TTL=30s)")
+
+Rel(rabbitmq, mes_be, "Смена статуса заказа")
+Rel(mes_be, mes_db, "UPDATE status")
+Rel(mes_be, redis, "DEL (инвалидация\nзатронутых ключей)")
+
+Rel(shop_be, mes_be, "HTTP (заказ на расчёт)")
+Rel(crm_be, rabbitmq, "RabbitMQ")
+
+SHOW_LEGEND()
+@enduml

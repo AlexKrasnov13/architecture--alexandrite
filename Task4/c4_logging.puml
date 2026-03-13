@@ -1,0 +1,83 @@
+@startuml C4_Logging
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title C4 Container Diagram — Точки сбора логов\nНовые компоненты выделены красным. Приоритеты внедрения указаны в скобках.
+
+Person(user, "Покупатель", "Оформляет заказы через сайт")
+Person(partner, "B2B-партнёр", "Отправляет заказы через API")
+Person(operator, "Оператор", "Работает с заказами в MES")
+Person(seller, "Продавец", "Работает с клиентами в CRM")
+
+System_Boundary(cloud, "Yandex Cloud") {
+
+    System_Boundary(shop_boundary, "Онлайн-магазин [Приоритет 4]") {
+        Container(shop_fe, "Vue Frontend", "Vue.js", "SPA магазина")
+        Container(shop_be, "Spring Boot Backend", "Java, Logback + JSON", "API магазина")
+        Container(shop_fb, "Filebeat", "Sidecar", "Сбор логов магазина") #Red
+        ContainerDb(shop_db, "PostgreSQL", "Managed PostgreSQL", "БД магазина")
+    }
+
+    System_Boundary(mes_boundary, "MES [Приоритет 1 — ВЫСШИЙ]") {
+        Container(mes_fe, "React Frontend", "React", "Дашборд операторов")
+        Container(mes_be, "C# Backend", ".NET, Serilog + JSON", "API MES + расчёт стоимости\n+ B2B API")
+        Container(mes_fb, "Filebeat", "Sidecar", "Сбор логов MES") #Red
+        ContainerDb(mes_db, "PostgreSQL", "Managed PostgreSQL", "БД MES")
+    }
+
+    System_Boundary(crm_boundary, "CRM [Приоритет 3]") {
+        Container(crm_fe, "Vue Frontend", "Vue.js", "SPA CRM")
+        Container(crm_be, "Spring Boot Backend", "Java, Logback + JSON", "API CRM")
+        Container(crm_fb, "Filebeat", "Sidecar", "Сбор логов CRM") #Red
+        ContainerDb(crm_db, "PostgreSQL", "Managed PostgreSQL", "БД CRM")
+    }
+
+    Container(rabbitmq, "RabbitMQ [Приоритет 2]", "Message Broker", "Обмен сообщениями\nмежду MES и CRM")
+    Container(rmq_fb, "Filebeat", "Sidecar", "Сбор логов RabbitMQ") #Red
+
+    System_Boundary(logging_infra, "Инфраструктура логирования (НОВОЕ)") {
+        Container(logstash, "Logstash", "Log Pipeline", "Приём, парсинг,\nобогащение логов") #Red
+        ContainerDb(elastic, "Elasticsearch", "Self-hosted", "Хранение и полнотекстовый\nпоиск логов") #Red
+        Container(kibana, "Kibana", "Визуализация", "Поиск и анализ логов") #Red
+        Container(grafana, "Grafana", "Dashboards + Alerts", "Дашборды, алертинг,\nединое окно мониторинга") #Red
+    }
+}
+
+System_Ext(telegram, "Telegram", "Уведомления")
+System_Ext(email_sys, "Email", "Уведомления")
+
+Rel(user, shop_fe, "Оформляет заказ")
+Rel(partner, mes_be, "API-запросы")
+Rel(operator, mes_fe, "Работает с заказами")
+Rel(seller, crm_fe, "Управляет клиентами")
+
+Rel(shop_fe, shop_be, "HTTPS")
+Rel(shop_be, shop_db, "JDBC")
+Rel(shop_be, mes_be, "HTTP")
+Rel(mes_fe, mes_be, "HTTPS")
+Rel(mes_be, mes_db, "ADO.NET")
+Rel(crm_fe, crm_be, "HTTPS")
+Rel(crm_be, crm_db, "JDBC")
+
+Rel(mes_be, rabbitmq, "RabbitMQ")
+Rel(crm_be, rabbitmq, "RabbitMQ")
+Rel(rabbitmq, mes_be, "Consume")
+Rel(rabbitmq, crm_be, "Consume")
+
+Rel(shop_be, shop_fb, "JSON logs (stdout)")
+Rel(mes_be, mes_fb, "JSON logs (stdout)")
+Rel(crm_be, crm_fb, "JSON logs (stdout)")
+Rel(rabbitmq, rmq_fb, "Logs")
+
+Rel(shop_fb, logstash, "Beats protocol")
+Rel(mes_fb, logstash, "Beats protocol")
+Rel(crm_fb, logstash, "Beats protocol")
+Rel(rmq_fb, logstash, "Beats protocol")
+
+Rel(logstash, elastic, "HTTP")
+Rel(elastic, kibana, "Данные")
+Rel(elastic, grafana, "Elasticsearch datasource")
+Rel(grafana, telegram, "Critical / Warning")
+Rel(grafana, email_sys, "Дублирование")
+
+SHOW_LEGEND()
+@enduml

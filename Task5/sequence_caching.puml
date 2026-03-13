@@ -1,0 +1,50 @@
+@startuml Sequence_Caching_Read
+title Чтение списка заказов (дашборд MES)
+
+actor "Оператор" as Op
+participant "MES Frontend" as FE
+participant "MES Backend" as BE
+participant "Redis" as Redis
+database "MES DB" as DB
+
+Op -> FE: Открывает дашборд
+FE -> BE: GET /api/orders?status=MANUFACTURING_APPROVED&page=1
+BE -> Redis: GET orders:status:MANUFACTURING_APPROVED:page:1
+
+alt Cache HIT
+    Redis --> BE: данные
+    BE --> FE: 200 OK
+    FE --> Op: список заказов
+else Cache MISS
+    Redis --> BE: null
+    BE -> DB: SELECT ... WHERE status='MANUFACTURING_APPROVED' LIMIT 20
+    DB --> BE: результат
+    BE -> Redis: SET key (TTL=30s)
+    BE --> FE: 200 OK
+    FE --> Op: список заказов
+end
+
+@enduml
+
+@startuml Sequence_Caching_Write
+title Изменение статуса заказа + инвалидация кеша
+
+actor "Оператор / RabbitMQ" as Actor
+participant "MES Backend" as BE
+database "MES DB" as DB
+participant "Redis" as Redis
+
+Actor -> BE: изменить статус заказа #123
+BE -> DB: UPDATE orders SET status='MANUFACTURING_STARTED' WHERE id=123
+DB --> BE: OK
+
+BE -> Redis: DEL orders:status:{OLD_STATUS}:*
+BE -> Redis: DEL orders:status:{NEW_STATUS}:*
+BE -> Redis: DEL orders:counters
+BE -> Redis: DEL order:123
+
+BE --> Actor: 200 OK
+
+note over BE,Redis: Следующий запрос дашборда\nзагрузит свежие данные из БД
+
+@enduml
